@@ -19,6 +19,18 @@ import streamlit as st
 
 import core
 
+# --- diagnostics: native-crash tracebacks + memory readings go to the Cloud log ---
+import faulthandler
+import resource
+import sys
+
+faulthandler.enable(file=sys.stderr, all_threads=True)
+
+
+def _mem(tag: str):
+    rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
+    print(f"[diag] {datetime.now():%H:%M:%S} {tag} | peak RSS {rss:.0f} MB", file=sys.stderr, flush=True)
+
 APP_DIR = Path(__file__).resolve().parent
 PRESETS_FILE = APP_DIR / "presets.json"
 RUNS_DIR = APP_DIR / "runs"
@@ -193,8 +205,9 @@ with tab_t:
                    "taskLevelHierarchyERPIDs, …) override these values.")
 
 # --------------------------------------------------------------- input ---
-@st.cache_data(show_spinner=False)
+@st.cache_data(show_spinner=False, max_entries=3)
 def _parse_file(data: bytes, name: str, header_mode: str, code_col: str | None):
+    _mem(f"parse file {name} ({len(data)/1e6:.1f} MB)")
     df = core.load_table(data, name)
     hdr = None if header_mode == "Auto" else header_mode == "Yes"
     return df, core.parse_table(df, header=hdr, code_col=code_col)
@@ -308,6 +321,7 @@ def build_artifacts(run: dict) -> dict:
 
 
 def execute(rows: list[dict], template: dict, label: str):
+    _mem(f"{label} start: {len(rows)} tasks")
     cfg = core.UploadConfig(url=api_url.strip(), username=api_user, password=api_pass,
                             wrap_key=wrap_key.strip() or None, batch_size=int(batch_size),
                             workers=int(workers), timeout=int(timeout), retries=int(retries),
@@ -385,6 +399,7 @@ def execute(rows: list[dict], template: dict, label: str):
                "failed_df": failed_frame(failed_rows, reasons), "record_failures": rec_fail, "invalid_hierarchy_ids": sorted(bad_ids),
                "log": log, "interrupted": interrupted, "seconds": round(time.time() - t0, 1)}
         run["artifacts"] = build_artifacts(run)
+        _mem(f"{label} end: ok={ok_codes} failed={len(failed_rows)}")
         ss.last_run = run
     st.rerun()
 
@@ -414,6 +429,7 @@ with tab_u:
                           f"for **{tpl.get('taskFocusAreaName')}** to **{host}**")
     b1, b2, b3 = st.columns(3)
     if b1.button("🧪 Dry run (build payload, no POST)", width="stretch", disabled=not rows or bool(tpl_errs)):
+        _mem(f"dry run: {len(send_rows)} tasks")
         # Memory-safe: build only batch 1, estimate the rest (full payload can exceed Cloud RAM limit)
         bs = int(batch_size)
         n_b = math.ceil(len(send_rows) / bs)
