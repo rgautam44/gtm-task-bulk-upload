@@ -414,12 +414,20 @@ with tab_u:
                           f"for **{tpl.get('taskFocusAreaName')}** to **{host}**")
     b1, b2, b3 = st.columns(3)
     if b1.button("🧪 Dry run (build payload, no POST)", width="stretch", disabled=not rows or bool(tpl_errs)):
-        payload = [core.build_item(tpl, r) for r in send_rows]
-        body = payload if not wrap_key.strip() else {wrap_key.strip(): payload}
-        n_b = math.ceil(len(payload) / int(batch_size))
-        st.info(f"Dry run OK · {len(payload):,} tasks → {n_b:,} batch(es) of ≤{int(batch_size)} · nothing sent.")
-        st.download_button("⬇ Download full payload JSON", json.dumps(body, indent=2, ensure_ascii=False),
-                           file_name=f"payload_{re.sub(r'[^A-Za-z0-9]+', '_', tpl['taskFocusAreaName'])}.json",
+        # Memory-safe: build only batch 1, estimate the rest (full payload can exceed Cloud RAM limit)
+        bs = int(batch_size)
+        n_b = math.ceil(len(send_rows) / bs)
+        first = [core.build_item(tpl, r) for r in send_rows[:bs]]
+        body = first if not wrap_key.strip() else {wrap_key.strip(): first}
+        blob = json.dumps(body, ensure_ascii=False)
+        est_mb = len(blob) / max(len(first), 1) * len(send_rows) / 1e6
+        st.info(f"Dry run OK · {len(send_rows):,} tasks → {n_b:,} batch(es) of ≤{bs} · "
+                f"≈{est_mb:.1f} MB total payload · nothing sent.")
+        if first:
+            st.markdown("**Sample task (first in batch 1)**")
+            st.code(json.dumps(first[0], indent=2, ensure_ascii=False)[:5000], language="json")
+        st.download_button(f"⬇ Download batch 1 payload ({len(first):,} tasks)", blob,
+                           file_name=f"payload_batch1_{re.sub(r'[^A-Za-z0-9]+', '_', tpl['taskFocusAreaName'])}.json",
                            mime="application/json")
     start = b2.button("🚀 Start upload", type="primary", width="stretch",
                       disabled=bool(blockers) or not confirm)
